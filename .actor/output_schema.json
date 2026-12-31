@@ -1,0 +1,12 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "Crypto Funding Arb MCP Output",
+  "description": "Structured perpetual funding spread scans, Pendle Boros fixed-rate spreads, and dual-leg liquidation stress modeling results saved to the default dataset.",
+  "properties": {
+    "results": {
+      "type": "string",
+      "title": "Results Dataset",
+      "template": "{{links.apiDefaultDatasetUrl}}/items"
+    }
+  }
+}
