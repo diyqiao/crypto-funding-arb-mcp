@@ -14,11 +14,10 @@
     "memoryMbytes": 256
   },
   "input": "./input_schema.json",
-  "storages": {
-    "dataset": {
-      "actorSpecification": 1
-    }
-  },
   "dockerfile": "../Dockerfile",
-  "categories": ["AI", "DEVELOPER_TOOLS", "MCP_SERVERS"]
+  "categories": [
+    "AI",
+    "DEVELOPER_TOOLS",
+    "MCP_SERVERS"
+  ]
 }
