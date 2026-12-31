@@ -20,5 +20,5 @@
     }
   },
   "dockerfile": "../Dockerfile",
-  "categories": ["AI", "FINANCE", "MCP_SERVERS"]
+  "categories": ["AI", "DEVELOPER_TOOLS", "MCP_SERVERS"]
 }
