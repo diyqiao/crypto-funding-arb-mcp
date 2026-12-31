@@ -15,6 +15,7 @@
   },
   "input": "./input_schema.json",
   "output": "./output_schema.json",
+  "readme": "../USAGE.txt",
   "webServerMcpPath": "/mcp",
   "dockerfile": "../Dockerfile",
   "categories": [
