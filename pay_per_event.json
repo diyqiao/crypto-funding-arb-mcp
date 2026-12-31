@@ -1,0 +1,21 @@
+{
+  "pricingModel": "PAY_PER_EVENT",
+  "currency": "USD",
+  "actorChargeEvents": {
+    "scan-funding-spreads": {
+      "eventTitle": "Multi-venue Funding Spread Scan",
+      "eventDescription": "Scans live perpetual funding rates and basis across Binance, Bybit, Bitget, Gate, Hyperliquid, and Lighter.",
+      "eventPriceUsd": 0.002
+    },
+    "scan-boros-fixed-rates": {
+      "eventTitle": "Pendle Boros Fixed-Rate Scan",
+      "eventDescription": "Lists active Pendle Boros funding yield markets and computes 4-leg cross-venue fixed-rate arbitrage pairs.",
+      "eventPriceUsd": 0.005
+    },
+    "calc-liquidation-stress": {
+      "eventTitle": "Dual-Leg Liquidation Stress Calculation",
+      "eventDescription": "Computes exact cross-venue margin depletion, liquidation price, and multi-layer failsafe trigger thresholds.",
+      "eventPriceUsd": 0.001
+    }
+  }
+}

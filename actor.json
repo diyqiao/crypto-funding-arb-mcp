@@ -1,0 +1,24 @@
+{
+  "actorSpecification": 1,
+  "name": "crypto-funding-arb-mcp",
+  "title": "Crypto Funding Rate Arbitrage & Liquidation Risk MCP Server",
+  "description": "Zero-proxy multi-venue perpetual funding spread scanner (Binance, Bybit, Bitget, Gate, Hyperliquid, Lighter), Pendle Boros fixed-rate spread scanner, and dual-leg liquidation stress calculator exposed as both an Apify Actor and HTTP MCP JSON-RPC 2.0 server.",
+  "version": "1.0",
+  "buildTag": "latest",
+  "usesStandbyMode": true,
+  "minMemoryMbytes": 128,
+  "maxMemoryMbytes": 512,
+  "defaultRunOptions": {
+    "build": "latest",
+    "timeoutSecs": 120,
+    "memoryMbytes": 256
+  },
+  "input": "./input_schema.json",
+  "storages": {
+    "dataset": {
+      "actorSpecification": 1
+    }
+  },
+  "dockerfile": "../Dockerfile",
+  "categories": ["AI", "FINANCE", "MCP_SERVERS", "DEVELOPER_TOOLS"]
+}

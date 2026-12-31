@@ -1,0 +1,64 @@
+{
+  "title": "Crypto Funding Arb & Risk MCP Input",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "action": {
+      "title": "Action",
+      "type": "string",
+      "description": "Operation to execute in batch mode.",
+      "enum": ["scan_funding_spreads", "scan_boros_fixed_rates", "calc_liquidation_stress"],
+      "default": "scan_funding_spreads"
+    },
+    "minAprPct": {
+      "title": "Minimum Spread APR (%)",
+      "type": "number",
+      "description": "Filter funding arbitrage pairs with live spread APR >= this threshold.",
+      "default": 25.0
+    },
+    "minVolumeUsd": {
+      "title": "Minimum 24h Volume (USD)",
+      "type": "number",
+      "description": "Exclude thin contracts below this 24h USD volume floor.",
+      "default": 1000000
+    },
+    "maxResults": {
+      "title": "Max Results",
+      "type": "integer",
+      "description": "Maximum ranked rows returned.",
+      "default": 20,
+      "minimum": 1,
+      "maximum": 100
+    },
+    "excludeBinance": {
+      "title": "Exclude Binance",
+      "type": "boolean",
+      "description": "Exclude Binance pairs when isolating secondary accounts.",
+      "default": false
+    },
+    "entryPrice": {
+      "title": "Entry Price (stress tool)",
+      "type": "number",
+      "description": "Reference entry price for dual-leg stress curve.",
+      "default": 2.55
+    },
+    "notionalUsd": {
+      "title": "Notional per Leg (USD)",
+      "type": "number",
+      "description": "Position notional per leg for stress simulation.",
+      "default": 100.0
+    },
+    "equityPerVenueUsd": {
+      "title": "Equity per Venue (USD)",
+      "type": "number",
+      "description": "Collateral equity available on each exchange.",
+      "default": 200.0
+    },
+    "maintMarginRate": {
+      "title": "Maintenance Margin Rate",
+      "type": "number",
+      "description": "Venue maintenance margin rate (e.g. 0.025 = 2.5%).",
+      "default": 0.025
+    }
+  }
+}
