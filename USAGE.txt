@@ -21,7 +21,7 @@ Companion browser calculators:
   * Runs the requested action, pushes output to APIFY_DEFAULT_DATASET_ID, emits Pay-Per-Event charge when running on Apify Cloud, and exits 0.
 
 3. Regional Venue Availability Note
-- On US cloud runners, Binance/Bybit public endpoints may return HTTP 451/403. Every venue fails independently and is reported under venue_errors so Bitget, Gate, Hyperliquid, Lighter, Pendle Boros, and calc_liquidation_stress continue working zero-proxy. Set HTTP_PROXY/HTTPS_PROXY to override routing.
+- On US cloud runners, direct Binance/Bybit public endpoints may return HTTP 451/403. When that occurs, scan_funding_spreads automatically falls back (zero-proxy) to Hyperliquid predictedFundings (exact BinPerp/BybitPerp rates with intervalHours) first and zkLighter funding-rates second, recording the source per venue under venue_sources and omitting recovered venues from venue_errors. Lighter market prices and 24h volumes are enriched from /api/v1/orderBookDetails. Set HTTP_PROXY/HTTPS_PROXY to override routing.
 
 4. Pay-Per-Event Pricing Events (.actor/pay_per_event.json)
 - scan-funding-spreads:    $0.002 / call

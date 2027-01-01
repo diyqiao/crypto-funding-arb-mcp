@@ -139,6 +139,77 @@ class TestCryptoFundingMcpActor(unittest.TestCase):
         self.assertTrue(captured["headers"]["idempotency-key"])
         self.assertEqual(captured["body"], {"eventName": "scan-funding-spreads", "count": 1, "requestId": "req-99"})
 
+    def test_scan_funding_spreads_fallback_on_451_403(self) -> None:
+        hl_fb = {
+            "binance": {"BTC": {"venue": "binance", "symbol": "BTCUSDT", "mark_px": 0.0, "apr_pct": -40.0, "interval_h": 8.0, "vol_24h_usd": 0.0, "taker_bps": 5.0}},
+            "bybit": {"BTC": {"venue": "bybit", "symbol": "BTCUSDT", "mark_px": 0.0, "apr_pct": 50.0, "interval_h": 8.0, "vol_24h_usd": 0.0, "taker_bps": 5.5}},
+        }
+        zk_fb = {
+            "binance": {"SOL": {"venue": "binance", "symbol": "SOLUSDT", "mark_px": 0.0, "apr_pct": -10.0, "interval_h": 8.0, "vol_24h_usd": 0.0, "taker_bps": 5.0}},
+            "bybit": {"SOL": {"venue": "bybit", "symbol": "SOLUSDT", "mark_px": 0.0, "apr_pct": 80.0, "interval_h": 8.0, "vol_24h_usd": 0.0, "taker_bps": 5.5}},
+            "lighter": {},
+        }
+        # BTC has ref liquidity on Bitget; SOL has no ref liquidity -> SOL filtered out by ref_vol guard
+        fake_bg = {"BTC": {"venue": "bitget", "symbol": "BTCUSDT", "mark_px": 95000.0, "apr_pct": 0.0, "interval_h": 8.0, "vol_24h_usd": 50e6, "taker_bps": 6.0}}
+        with patch.object(engine, "_fetch_binance", side_effect=RuntimeError("HTTP Error 451")), \
+             patch.object(engine, "_fetch_bybit", side_effect=RuntimeError("HTTP Error 403")), \
+             patch.object(engine, "_fetch_bitget", return_value=fake_bg), \
+             patch.object(engine, "_fetch_gate", return_value={}), \
+             patch.object(engine, "_fetch_hyperliquid", return_value={}), \
+             patch.object(engine, "_fetch_lighter", return_value={}), \
+             patch.object(engine, "_fetch_hyperliquid_predicted_funding", return_value=hl_fb), \
+             patch.object(engine, "_fetch_zklighter_all_funding", return_value=zk_fb):
+            res = engine.scan_funding_spreads(min_apr_pct=30.0, min_volume_usd=1e6)
+        self.assertEqual(res["venue_errors"], {})
+        self.assertEqual(res["venues_scanned"]["binance"], 2)
+        self.assertEqual(res["venues_scanned"]["bybit"], 2)
+        self.assertEqual(res["venue_sources"]["binance"], "hyperliquid_predicted_funding+zklighter")
+        self.assertEqual(res["venue_sources"]["bybit"], "hyperliquid_predicted_funding+zklighter")
+        self.assertEqual(len(res["pairs"]), 1)
+        self.assertEqual(res["pairs"][0]["coin"], "BTC")
+        self.assertEqual(res["pairs"][0]["min_vol_24h_usd"], 50e6)
+
+    def test_zklighter_all_funding_and_orderbook_details(self) -> None:
+        def _fake_http(url: str, **kwargs):
+            if "funding-rates" in url:
+                return {"funding_rates": [
+                    {"exchange": "lighter", "symbol": "BTC", "rate": 0.0001},
+                    {"exchange": "binance", "symbol": "ETH", "rate": -0.00005},
+                    {"exchange": "bybit", "symbol": "ETH", "rate": 0.0002},
+                ]}
+            return {"order_book_details": [
+                {"symbol": "BTC", "mark_price": "96000.5", "daily_quote_token_volume": "12345678.9"},
+            ]}
+
+        with patch.object(engine, "_http_json", side_effect=_fake_http):
+            res = engine._fetch_zklighter_all_funding(None)
+        self.assertAlmostEqual(res["lighter"]["BTC"]["mark_px"], 96000.5, places=1)
+        self.assertEqual(res["lighter"]["BTC"]["vol_24h_usd"], 12345679.0)
+        self.assertAlmostEqual(res["binance"]["ETH"]["apr_pct"], -0.00005 * 3 * 365 * 100, places=2)
+        self.assertAlmostEqual(res["bybit"]["ETH"]["apr_pct"], 0.0002 * 3 * 365 * 100, places=2)
+
+    def test_hyperliquid_predicted_funding_parser(self) -> None:
+        payload = [
+            ["BTC", [
+                ["BinPerp", {"fundingRate": "-0.00003773", "fundingIntervalHours": 8}],
+                ["BybitPerp", {"fundingRate": "-0.00005079", "fundingIntervalHours": 8}],
+                ["HlPerp", {"fundingRate": "0.0000125", "fundingIntervalHours": 1}],
+            ]],
+            ["kPEPE", [
+                ["BinPerp", {"fundingRate": "0.0001", "fundingIntervalHours": 8}],
+            ]],
+            ["MAGMA", [
+                ["BinPerp", {"fundingRate": "-0.001", "fundingIntervalHours": 4}],
+            ]],
+        ]
+        with patch.object(engine, "_http_json", return_value=payload):
+            res = engine._fetch_hyperliquid_predicted_funding(None)
+        self.assertIn("BTC", res["binance"])
+        self.assertNotIn("KPEPE", res["binance"])
+        self.assertAlmostEqual(res["binance"]["BTC"]["apr_pct"], -0.00003773 * 3 * 365 * 100, places=2)
+        self.assertAlmostEqual(res["bybit"]["BTC"]["apr_pct"], -0.00005079 * 3 * 365 * 100, places=2)
+        self.assertAlmostEqual(res["binance"]["MAGMA"]["apr_pct"], -0.001 * 6 * 365 * 100, places=2)
+
     def test_load_batch_input_from_kvs(self) -> None:
         class _FakeResp:
             def read(self) -> bytes:

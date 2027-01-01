@@ -202,29 +202,107 @@ def _fetch_hyperliquid(proxy: str | None) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _fetch_lighter(proxy: str | None) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def _fetch_hyperliquid_predicted_funding(proxy: str | None) -> dict[str, dict[str, dict[str, Any]]]:
+    """Cross-venue fallback: Hyperliquid predictedFundings mirrors exact Binance/Bybit rates."""
+    out: dict[str, dict[str, dict[str, Any]]] = {"binance": {}, "bybit": {}}
+    data = _http_json(
+        "https://api.hyperliquid.xyz/info",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body=b'{"type":"predictedFundings"}',
+        proxy=proxy,
+    )
+    if not isinstance(data, list):
+        return out
+    venue_map = {"BinPerp": ("binance", 5.0), "BybitPerp": ("bybit", 5.5)}
+    for entry in data:
+        if not isinstance(entry, list) or len(entry) < 2:
+            continue
+        coin = _norm_coin(str(entry[0] or ""))
+        if (
+            not coin
+            or coin.startswith(("1000", "10000", "1MBABY"))
+            or (coin.startswith("K") and len(coin) > 4 and coin[1:] in ("PEPE", "SHIB", "BONK", "FLOKI", "LUNC"))
+        ):
+            continue
+        rows = entry[1] if isinstance(entry[1], list) else []
+        for row in rows:
+            if not isinstance(row, list) or len(row) < 2:
+                continue
+            tag, info = str(row[0] or ""), row[1]
+            if tag not in venue_map or not isinstance(info, dict):
+                continue
+            rate_s = info.get("fundingRate")
+            if rate_s in (None, ""):
+                continue
+            iv_h = float(info.get("fundingIntervalHours") or 8.0)
+            apr = float(rate_s) * (24.0 / max(iv_h, 1.0)) * 365.0 * 100.0
+            vname, taker_bps = venue_map[tag]
+            out[vname][coin] = {
+                "venue": vname,
+                "symbol": f"{coin}USDT",
+                "mark_px": 0.0,
+                "apr_pct": round(apr, 2),
+                "interval_h": iv_h,
+                "vol_24h_usd": 0.0,
+                "taker_bps": taker_bps,
+                "source": "hyperliquid_predicted_funding",
+            }
+    return out
+
+
+def _fetch_zklighter_all_funding(proxy: str | None) -> dict[str, dict[str, dict[str, Any]]]:
+    """Single zkLighter funding-rates call returning lighter + embedded binance/bybit 8h rates."""
+    out: dict[str, dict[str, dict[str, Any]]] = {"lighter": {}, "binance": {}, "bybit": {}}
     data = _http_json("https://mainnet.zklighter.elliot.ai/api/v1/funding-rates", proxy=proxy)
-    # Use exchange == lighter (skip embedded cex rows)
-    for x in data.get("funding_rates") or []:
-        if str(x.get("exchange") or "").lower() != "lighter":
+    taker_map = {"lighter": 0.0, "binance": 5.0, "bybit": 5.5}
+    for x in (data.get("funding_rates") or []) if isinstance(data, dict) else []:
+        ex = str(x.get("exchange") or "").lower()
+        if ex not in out:
             continue
         coin = _norm_coin(str(x.get("symbol") or ""))
-        if not coin:
+        if not coin or coin.startswith(("1000", "10000", "1MBABY")):
             continue
-        rate = float(x.get("rate") or 0.0)
-        # Lighter rate is per 8h equivalent in funding-rates endpoint
-        apr = rate * 3.0 * 365.0 * 100.0
-        out[coin] = {
-            "venue": "lighter",
-            "symbol": str(x.get("symbol") or coin),
+        rate_s = x.get("rate")
+        if rate_s in (None, ""):
+            continue
+        # Lighter funding-rates endpoint normalizes all venue rates to 8h-equivalent
+        apr = float(rate_s) * 3.0 * 365.0 * 100.0
+        out[ex][coin] = {
+            "venue": ex,
+            "symbol": str(x.get("symbol") or coin) if ex == "lighter" else f"{coin}USDT",
             "mark_px": 0.0,
             "apr_pct": round(apr, 2),
-            "interval_h": 1.0,
+            "interval_h": 1.0 if ex == "lighter" else 8.0,
             "vol_24h_usd": 0.0,
-            "taker_bps": 0.0,
+            "taker_bps": taker_map[ex],
+            "source": "direct" if ex == "lighter" else "zklighter",
         }
+    if out["lighter"]:
+        try:
+            details = _http_json("https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails", proxy=proxy)
+            rows = details.get("order_book_details") if isinstance(details, dict) else details
+            if not isinstance(rows, list):
+                rows = []
+            for d in rows:
+                if not isinstance(d, dict):
+                    continue
+                coin = _norm_coin(str(d.get("symbol") or ""))
+                if coin not in out["lighter"]:
+                    continue
+                mark_px = float(d.get("mark_price") or d.get("last_trade_price") or 0.0)
+                vol_usd = float(d.get("daily_quote_token_volume") or 0.0)
+                if mark_px > 0:
+                    out["lighter"][coin]["mark_px"] = mark_px
+                if vol_usd > 0:
+                    out["lighter"][coin]["vol_24h_usd"] = round(vol_usd, 0)
+        except Exception:
+            pass
     return out
+
+
+def _fetch_lighter(proxy: str | None) -> dict[str, dict[str, Any]]:
+    return _fetch_zklighter_all_funding(proxy)["lighter"]
 
 
 def scan_funding_spreads(
@@ -244,14 +322,49 @@ def scan_funding_spreads(
         ("lighter", _fetch_lighter),
     ]
     by_venue: dict[str, dict[str, dict[str, Any]]] = {}
+    venue_sources: dict[str, str] = {}
     errors: dict[str, str] = {}
     for vname, fn in fetchers:
         if exclude_binance and vname == "binance":
             continue
         try:
             by_venue[vname] = fn(proxy)
+            venue_sources[vname] = "direct"
         except Exception as exc:
             errors[vname] = f"{type(exc).__name__}: {str(exc)[:120]}"
+
+    # Zero-proxy fallback when US cloud IPs hit Binance 451 / Bybit 403
+    need_fallback = [v for v in ("binance", "bybit") if v in errors]
+    if need_fallback:
+        hl_fb: dict[str, dict[str, dict[str, Any]]] = {}
+        try:
+            hl_fb = _fetch_hyperliquid_predicted_funding(proxy)
+        except Exception:
+            hl_fb = {}
+        zk_fb: dict[str, dict[str, dict[str, Any]]] = {}
+        try:
+            zk_fb = _fetch_zklighter_all_funding(proxy)
+        except Exception:
+            zk_fb = {}
+        for v in need_fallback:
+            merged: dict[str, dict[str, Any]] = {}
+            used_srcs: list[str] = []
+            hl_rows = hl_fb.get(v) or {}
+            if hl_rows:
+                merged.update(hl_rows)
+                used_srcs.append("hyperliquid_predicted_funding")
+            zk_rows = zk_fb.get(v) or {}
+            added_zk = False
+            for coin, row in zk_rows.items():
+                if coin not in merged:
+                    merged[coin] = row
+                    added_zk = True
+            if added_zk:
+                used_srcs.append("zklighter")
+            if merged:
+                by_venue[v] = merged
+                venue_sources[v] = "+".join(used_srcs)
+                errors.pop(v, None)
 
     coins: set[str] = set()
     for d in by_venue.values():
@@ -268,9 +381,13 @@ def scan_funding_spreads(
         spread_apr = round(short_leg["apr_pct"] - long_leg["apr_pct"], 2)
         if spread_apr < min_apr_pct:
             continue
-        # Volume guard (skip zero-volume check only if one venue lacks volume field like Lighter)
+        # Volume guard: use direct leg volumes when available; fallback-only pairs validate cross-venue ref liquidity
         vols = [x["vol_24h_usd"] for x in (long_leg, short_leg) if x["vol_24h_usd"] > 0]
-        min_vol = min(vols) if vols else 0.0
+        if vols:
+            min_vol = min(vols)
+        else:
+            ref_vols = [x["vol_24h_usd"] for x in legs if x["vol_24h_usd"] > 0]
+            min_vol = max(ref_vols) if ref_vols else 0.0
         if min_vol < min_volume_usd:
             continue
         # Sanity check against contract scaling mismatch (e.g. 1000x unit mismatch)
@@ -299,6 +416,7 @@ def scan_funding_spreads(
         "ok": True,
         "ts_utc": datetime.now(timezone.utc).isoformat(),
         "venues_scanned": {v: len(d) for v, d in by_venue.items()},
+        "venue_sources": venue_sources,
         "venue_errors": errors,
         "matched_pairs_count": len(pairs),
         "pairs": pairs[: max(1, min(100, int(max_results)))],
