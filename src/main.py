@@ -11,6 +11,9 @@ from typing import Any
 
 from .engine import calc_liquidation_stress, scan_boros_fixed_rates, scan_funding_spreads
 
+# Versions that use initialize. Newer clients can negotiate this transport as a fallback.
+HANDSHAKE_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+
 TOOL_TO_EVENT = {
     "scan_funding_spreads": "scan-funding-spreads",
     "scan_boros_fixed_rates": "scan-boros-fixed-rates",
@@ -151,12 +154,16 @@ def handle_jsonrpc(
     method = str(msg.get("method") or "")
     params = msg.get("params") or {}
 
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
     if method == "initialize":
+        requested = params.get("protocolVersion") if isinstance(params, dict) else None
+        protocol = requested if requested in HANDSHAKE_VERSIONS else HANDSHAKE_VERSIONS[-1]
         return {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": protocol,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "crypto-funding-arb-mcp", "version": "1.0.0"},
             },
@@ -201,6 +208,13 @@ def make_handler(proxy: str | None = None):
             if "x-apify-container-server-readiness-probe" in hdr_keys:
                 self._send_json(200, {"ok": True, "ready": True})
                 return
+            if self.path.partition("?")[0] in ("/mcp", "/mcp/"):
+                # This server returns JSON in POST responses and has no separate SSE stream.
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if self.path.startswith("/health") or self.path == "/":
                 self._send_json(200, {"ok": True, "server": "crypto-funding-arb-mcp", "tools": [t["name"] for t in MCP_TOOLS]})
                 return
@@ -216,6 +230,16 @@ def make_handler(proxy: str | None = None):
                 msg = json.loads(raw.decode("utf-8"))
             except Exception:
                 self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+                return
+            if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+                self._send_json(400, {"jsonrpc": "2.0", "id": None,
+                                      "error": {"code": -32600, "message": "Invalid Request"}})
+                return
+            if "id" not in msg and isinstance(msg.get("method"), str):
+                # Notifications have no JSON-RPC response. Never dispatch a billable call here.
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
                 return
             req_id = self.headers.get("X-Actor-Request-ID") or self.headers.get("x-actor-request-id")
             self._send_json(200, handle_jsonrpc(msg, proxy=proxy, request_id=req_id))
